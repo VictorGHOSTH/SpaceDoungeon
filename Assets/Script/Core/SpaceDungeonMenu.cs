@@ -8,10 +8,10 @@ using UnityEditor;
 /// </summary>
 public static class SpaceDungeonMenu
 {
-    [MenuItem("SpaceDungeon/Setup/Run Full Setup (Layers + Scenes + Animator)", false, 0)]
+    [MenuItem("SpaceDungeon/Setup/Build Complete Game (Levels 1 & 2 + Astronaut + Enemies)", false, 0)]
     public static void RunFullSetup()
     {
-        Debug.Log("[SpaceDungeon] Iniciando setup completo...");
+        Debug.Log("[SpaceDungeon] Iniciando construcción completa del juego...");
 
         // 1. Configurar layers y tags
         LayerTagSetup.ConfigureLayersAndTags();
@@ -19,11 +19,20 @@ public static class SpaceDungeonMenu
         // 2. Crear AnimatorController del jugador
         PlayerAnimatorSetup.CreatePlayerAnimator();
 
-        // 3. Crear escenas de niveles
-        LevelSceneSetup.CreateLevel1();
-        LevelSceneSetup.CreateLevel2();
+        // 3. Crear escenas completas con plataformas, astronauta y enemigos
+        LevelSceneBuilder.BuildLevel1();
+        LevelSceneBuilder.BuildLevel2();
 
-        Debug.Log("[SpaceDungeon] Setup completo finalizado. Revisa la consola para detalles.");
+        // 4. Registrar escenas en Build Settings
+        EditorBuildSettingsScene[] scenes = new EditorBuildSettingsScene[]
+        {
+            new EditorBuildSettingsScene("Assets/Scenes/Level1_AlienPlanet.unity", true),
+            new EditorBuildSettingsScene("Assets/Scenes/Level2_ExtraterrestrialBase.unity", true),
+            new EditorBuildSettingsScene("Assets/Scenes/SampleScene.unity", true)
+        };
+        EditorBuildSettings.scenes = scenes;
+
+        Debug.Log("[SpaceDungeon] ¡Construcción completa de Niveles 1 y 2 finalizada con éxito!");
     }
 
     [MenuItem("SpaceDungeon/Documentation/Open Diagnostico", false, 100)]
