@@ -1,121 +1,155 @@
 #if UNITY_EDITOR
+using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEditor;
 using UnityEditor.Animations;
 
 /// <summary>
-/// Editor utility: crea el AnimatorController del astronauta con los
-/// estados, parámetros y transiciones apropiadas para los sprites existentes.
-///
-/// Uso: menú superior de Unity → SpaceDungeon → Setup → Create Player Animator
+/// Crea los AnimationClips reales desde los spritesheets del astronauta
+/// y configura Player_Animator.controller sin clips nulos.
 /// </summary>
 public static class PlayerAnimatorSetup
 {
     private const string CONTROLLER_PATH = "Assets/Animations/Player_Animator.controller";
+    private const string CLIPS_FOLDER = "Assets/Animations/Clips";
 
     [MenuItem("SpaceDungeon/Setup/Create Player Animator Controller")]
     public static AnimatorController CreatePlayerAnimator()
     {
-        // ── Crear o sobreescribir el controller ──────────────────────────────
+        if (!AssetDatabase.IsValidFolder("Assets/Animations"))
+            AssetDatabase.CreateFolder("Assets", "Animations");
+        if (!AssetDatabase.IsValidFolder(CLIPS_FOLDER))
+            AssetDatabase.CreateFolder("Assets/Animations", "Clips");
+
+        AnimationClip idleClip = CreateOrUpdateSpriteClip("Assets/Sprites/idle 112x26.png", "Astronaut_Idle", 6f, true);
+        AnimationClip runClip = CreateOrUpdateSpriteClip("Assets/Sprites/move 112x26.png", "Astronaut_Run", 12f, true);
+        AnimationClip dashClip = CreateOrUpdateSpriteClip("Assets/Sprites/fire dash 112x26.png", "Astronaut_Dash", 24f, true);
+        AnimationClip hurtClip = CreateOrUpdateSpriteClip("Assets/Sprites/damaged 112x26.png", "Astronaut_Damaged", 10f, false);
+        AnimationClip deathClip = CreateOrUpdateSpriteClip("Assets/Sprites/death 112x26.png", "Astronaut_Death", 10f, false);
+
         AnimatorController controller = AnimatorController.CreateAnimatorControllerAtPath(CONTROLLER_PATH);
 
-        // ── Parámetros ───────────────────────────────────────────────────────
-        controller.AddParameter("Speed",           AnimatorControllerParameterType.Float);
-        controller.AddParameter("IsGrounded",      AnimatorControllerParameterType.Bool);
+        controller.AddParameter("Speed", AnimatorControllerParameterType.Float);
+        controller.AddParameter("IsGrounded", AnimatorControllerParameterType.Bool);
         controller.AddParameter("VerticalVelocity", AnimatorControllerParameterType.Float);
+        controller.AddParameter("IsDashing", AnimatorControllerParameterType.Bool);
+        controller.AddParameter("Hurt", AnimatorControllerParameterType.Trigger);
+        controller.AddParameter("Death", AnimatorControllerParameterType.Trigger);
 
-        // ── Capa base ────────────────────────────────────────────────────────
         AnimatorStateMachine rootSM = controller.layers[0].stateMachine;
 
-        // ── Estados ──────────────────────────────────────────────────────────
-        AnimatorState stateIdle = rootSM.AddState("Idle",         new Vector3(250, 0,   0));
-        AnimatorState stateRun  = rootSM.AddState("Run",          new Vector3(250, 100, 0));
-        AnimatorState stateJump = rootSM.AddState("Jump_Rise",    new Vector3(500, 50,  0));
-        AnimatorState stateFall = rootSM.AddState("Fall",         new Vector3(500, 150, 0));
+        AnimatorState stateIdle = rootSM.AddState("Idle", new Vector3(250, 0, 0));
+        AnimatorState stateRun = rootSM.AddState("Run", new Vector3(250, 110, 0));
+        AnimatorState stateDash = rootSM.AddState("Dash", new Vector3(520, 55, 0));
+        AnimatorState stateHurt = rootSM.AddState("Damaged", new Vector3(520, 170, 0));
+        AnimatorState stateDeath = rootSM.AddState("Death", new Vector3(520, 260, 0));
 
-        // Asignar clips de animación (se buscan por nombre de sprite sheet)
-        stateIdle.motion = FindClipOrLogWarning("idle 112x26");
-        stateRun .motion = FindClipOrLogWarning("move 112x26");
-        stateJump.motion = FindClipOrLogWarning("fire dash 112x26");
-        stateFall.motion = FindClipOrLogWarning("damaged 112x26");
+        stateIdle.motion = idleClip;
+        stateRun.motion = runClip;
+        stateDash.motion = dashClip;
+        stateHurt.motion = hurtClip;
+        stateDeath.motion = deathClip;
 
-        // Estado inicial: Idle
         rootSM.defaultState = stateIdle;
 
-        // ── Transiciones ─────────────────────────────────────────────────────
+        // Idle <-> Run
+        AddTransition(stateIdle, stateRun, false, 0.05f, (t) =>
+            t.AddCondition(AnimatorConditionMode.Greater, 0.05f, "Speed"));
+        AddTransition(stateRun, stateIdle, false, 0.05f, (t) =>
+            t.AddCondition(AnimatorConditionMode.Less, 0.05f, "Speed"));
 
-        // Idle → Run (Speed > 0.05 y en suelo)
-        AnimatorStateTransition idleToRun = stateIdle.AddTransition(stateRun);
-        idleToRun.AddCondition(AnimatorConditionMode.Greater, 0.05f, "Speed");
-        idleToRun.AddCondition(AnimatorConditionMode.If,     0f,    "IsGrounded");
-        idleToRun.duration             = 0.05f;
-        idleToRun.hasExitTime          = false;
+        // Any -> Dash -> Idle
+        AnimatorStateTransition anyToDash = rootSM.AddAnyStateTransition(stateDash);
+        anyToDash.AddCondition(AnimatorConditionMode.If, 0f, "IsDashing");
+        anyToDash.duration = 0.02f;
+        anyToDash.hasExitTime = false;
+        anyToDash.canTransitionToSelf = false;
 
-        // Run → Idle (Speed ≤ 0.05 y en suelo)
-        AnimatorStateTransition runToIdle = stateRun.AddTransition(stateIdle);
-        runToIdle.AddCondition(AnimatorConditionMode.Less, 0.05f, "Speed");
-        runToIdle.AddCondition(AnimatorConditionMode.If,   0f,    "IsGrounded");
-        runToIdle.duration    = 0.05f;
-        runToIdle.hasExitTime = false;
+        AddTransition(stateDash, stateIdle, false, 0.05f, (t) =>
+            t.AddCondition(AnimatorConditionMode.IfNot, 0f, "IsDashing"));
 
-        // Idle → Jump (VerticalVelocity > 0.1 y NO IsGrounded)
-        AnimatorStateTransition idleToJump = stateIdle.AddTransition(stateJump);
-        idleToJump.AddCondition(AnimatorConditionMode.Greater, 0.1f, "VerticalVelocity");
-        idleToJump.AddCondition(AnimatorConditionMode.IfNot,   0f,   "IsGrounded");
-        idleToJump.duration    = 0.05f;
-        idleToJump.hasExitTime = false;
+        // Any -> Hurt -> Idle
+        AnimatorStateTransition anyToHurt = rootSM.AddAnyStateTransition(stateHurt);
+        anyToHurt.AddCondition(AnimatorConditionMode.If, 0f, "Hurt");
+        anyToHurt.duration = 0.02f;
+        anyToHurt.hasExitTime = false;
 
-        // Run → Jump (VerticalVelocity > 0.1 y NO IsGrounded)
-        AnimatorStateTransition runToJump = stateRun.AddTransition(stateJump);
-        runToJump.AddCondition(AnimatorConditionMode.Greater, 0.1f, "VerticalVelocity");
-        runToJump.AddCondition(AnimatorConditionMode.IfNot,   0f,   "IsGrounded");
-        runToJump.duration    = 0.05f;
-        runToJump.hasExitTime = false;
+        AnimatorStateTransition hurtToIdle = stateHurt.AddTransition(stateIdle);
+        hurtToIdle.hasExitTime = true;
+        hurtToIdle.exitTime = 0.9f;
+        hurtToIdle.duration = 0.05f;
 
-        // Jump → Fall (VerticalVelocity ≤ 0)
-        AnimatorStateTransition jumpToFall = stateJump.AddTransition(stateFall);
-        jumpToFall.AddCondition(AnimatorConditionMode.Less, 0f, "VerticalVelocity");
-        jumpToFall.duration    = 0.05f;
-        jumpToFall.hasExitTime = false;
+        // Any -> Death
+        AnimatorStateTransition anyToDeath = rootSM.AddAnyStateTransition(stateDeath);
+        anyToDeath.AddCondition(AnimatorConditionMode.If, 0f, "Death");
+        anyToDeath.duration = 0.02f;
+        anyToDeath.hasExitTime = false;
+        anyToDeath.canTransitionToSelf = false;
 
-        // Fall → Idle (IsGrounded y Speed ≤ 0.05)
-        AnimatorStateTransition fallToIdle = stateFall.AddTransition(stateIdle);
-        fallToIdle.AddCondition(AnimatorConditionMode.If,   0f,    "IsGrounded");
-        fallToIdle.AddCondition(AnimatorConditionMode.Less, 0.05f, "Speed");
-        fallToIdle.duration    = 0.05f;
-        fallToIdle.hasExitTime = false;
-
-        // Fall → Run (IsGrounded y Speed > 0.05)
-        AnimatorStateTransition fallToRun = stateFall.AddTransition(stateRun);
-        fallToRun.AddCondition(AnimatorConditionMode.If,      0f,    "IsGrounded");
-        fallToRun.AddCondition(AnimatorConditionMode.Greater, 0.05f, "Speed");
-        fallToRun.duration    = 0.05f;
-        fallToRun.hasExitTime = false;
-
-        // ── Guardar asset ────────────────────────────────────────────────────
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
 
-        Debug.Log($"[SpaceDungeon] AnimatorController creado en: {CONTROLLER_PATH}");
-        Selection.activeObject = controller;
-
+        Debug.Log($"[SpaceDungeon] AnimatorController y clips creados en: {CONTROLLER_PATH}");
         return controller;
     }
 
-    // ─── Helper: busca el primer clip de animación que contiene el nombre ────
-    private static AnimationClip FindClipOrLogWarning(string spriteSheetName)
+    private static void AddTransition(AnimatorState from, AnimatorState to, bool hasExitTime, float duration, System.Action<AnimatorStateTransition> config)
     {
-        string[] guids = AssetDatabase.FindAssets($"t:AnimationClip {spriteSheetName}");
+        AnimatorStateTransition t = from.AddTransition(to);
+        t.hasExitTime = hasExitTime;
+        t.duration = duration;
+        config?.Invoke(t);
+    }
 
-        if (guids.Length > 0)
+    private static AnimationClip CreateOrUpdateSpriteClip(string texturePath, string clipName, float frameRate, bool loop)
+    {
+        Sprite[] sprites = AssetDatabase.LoadAllAssetsAtPath(texturePath)
+            .OfType<Sprite>()
+            .OrderBy(s => s.name)
+            .ToArray();
+
+        if (sprites.Length == 0)
         {
-            string path = AssetDatabase.GUIDToAssetPath(guids[0]);
-            return AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
+            Debug.LogWarning($"[PlayerAnimatorSetup] No se encontraron sprites en '{texturePath}'.");
+            return null;
         }
 
-        Debug.LogWarning($"[SpaceDungeon] No se encontró clip de animación para '{spriteSheetName}'. " +
-                         $"Crea el clip manualmente y asígnalo al estado correspondiente.");
-        return null;
+        string clipPath = $"{CLIPS_FOLDER}/{clipName}.anim";
+        AnimationClip clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(clipPath);
+        if (clip == null)
+        {
+            clip = new AnimationClip();
+            AssetDatabase.CreateAsset(clip, clipPath);
+        }
+
+        clip.frameRate = frameRate;
+
+        EditorCurveBinding binding = new EditorCurveBinding
+        {
+            type = typeof(SpriteRenderer),
+            path = "",
+            propertyName = "m_Sprite"
+        };
+
+        List<ObjectReferenceKeyframe> keyframes = new List<ObjectReferenceKeyframe>();
+        for (int i = 0; i < sprites.Length; i++)
+        {
+            keyframes.Add(new ObjectReferenceKeyframe
+            {
+                time = i / frameRate,
+                value = sprites[i]
+            });
+        }
+
+        AnimationUtility.SetObjectReferenceCurve(clip, binding, keyframes.ToArray());
+
+        AnimationClipSettings settings = AnimationUtility.GetAnimationClipSettings(clip);
+        settings.loopTime = loop;
+        AnimationUtility.SetAnimationClipSettings(clip, settings);
+
+        EditorUtility.SetDirty(clip);
+        return clip;
     }
 }
 #endif

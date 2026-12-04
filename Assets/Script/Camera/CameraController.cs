@@ -1,72 +1,59 @@
 using UnityEngine;
 
 /// <summary>
-/// Seguimiento suave de cámara 2D para Space Dungeon.
-/// Implementación propia compatible con Unity 6 / URP 2D (sin Cinemachine).
-/// Configuración completa desde el Inspector.
+/// Seguimiento suave de cámara 2D para vista desde arriba en SPACE DUNGEON.
+/// Compatible con Unity 6 / URP 2D.
 /// </summary>
 public class CameraController : MonoBehaviour
 {
-    // ─── Objetivo ───────────────────────────────────────────────────────────
     [Header("Objetivo")]
-    [Tooltip("Transform del jugador que seguirá la cámara")]
     [SerializeField] private Transform target;
 
-    // ─── Seguimiento ────────────────────────────────────────────────────────
     [Header("Seguimiento")]
-    [Tooltip("Suavizado del seguimiento (menor = más suave, mayor = más rígido)")]
-    [SerializeField] [Range(1f, 20f)] private float smoothSpeed = 6f;
+    [SerializeField] [Range(1f, 20f)] private float smoothSpeed = 8f;
+    [SerializeField] private Vector2 offset = Vector2.zero;
 
-    [Tooltip("Desplazamiento en X/Y respecto al jugador (para anticipar el movimiento)")]
-    [SerializeField] private Vector2 offset = new Vector2(0f, 1f);
-
-    // ─── Límites del nivel ───────────────────────────────────────────────────
     [Header("Límites del nivel")]
-    [Tooltip("Activar límites de cámara para el nivel")]
     [SerializeField] private bool useBounds = false;
-
     [SerializeField] private float minX = -100f;
-    [SerializeField] private float maxX =  100f;
+    [SerializeField] private float maxX = 100f;
     [SerializeField] private float minY = -100f;
-    [SerializeField] private float maxY =  100f;
+    [SerializeField] private float maxY = 100f;
 
-    // ─── Estado interno ─────────────────────────────────────────────────────
-    private Vector3 velocity = Vector3.zero;   // usado por SmoothDamp
-    private float   zPosition;                 // la cámara no se mueve en Z
+    private Vector3 velocity = Vector3.zero;
+    private float zPosition = -10f;
 
-    // ────────────────────────────────────────────────────────────────────────
     private void Awake()
     {
-        zPosition = transform.position.z;
+        zPosition = transform.position.z != 0f ? transform.position.z : -10f;
     }
 
     private void LateUpdate()
     {
-        if (target == null) return;
+        if (target == null)
+        {
+            GameObject p = GameObject.FindGameObjectWithTag("Player");
+            if (p != null) target = p.transform;
+            else return;
+        }
 
         FollowTarget();
     }
 
-    /// <summary>
-    /// Calcula la posición deseada y mueve la cámara suavemente hacia ella.
-    /// </summary>
     private void FollowTarget()
     {
-        // Posición objetivo: jugador + offset
         Vector3 desiredPosition = new Vector3(
             target.position.x + offset.x,
             target.position.y + offset.y,
             zPosition
         );
 
-        // Aplicar límites si están activados
         if (useBounds)
         {
             desiredPosition.x = Mathf.Clamp(desiredPosition.x, minX, maxX);
             desiredPosition.y = Mathf.Clamp(desiredPosition.y, minY, maxY);
         }
 
-        // Suavizado con SmoothDamp para evitar vibraciones
         transform.position = Vector3.SmoothDamp(
             transform.position,
             desiredPosition,
@@ -75,34 +62,28 @@ public class CameraController : MonoBehaviour
         );
     }
 
-    /// <summary>
-    /// Reposiciona la cámara instantáneamente sobre el objetivo (uso en spawn/reload).
-    /// </summary>
     public void SnapToTarget()
     {
         if (target == null) return;
 
-        transform.position = new Vector3(
-            target.position.x + offset.x,
-            target.position.y + offset.y,
-            zPosition
-        );
+        float x = target.position.x + offset.x;
+        float y = target.position.y + offset.y;
+        if (useBounds)
+        {
+            x = Mathf.Clamp(x, minX, maxX);
+            y = Mathf.Clamp(y, minY, maxY);
+        }
 
+        transform.position = new Vector3(x, y, zPosition);
         velocity = Vector3.zero;
     }
 
-    /// <summary>
-    /// Establece un nuevo objetivo en tiempo de ejecución.
-    /// </summary>
     public void SetTarget(Transform newTarget)
     {
         target = newTarget;
         SnapToTarget();
     }
 
-    /// <summary>
-    /// Configura los límites del nivel desde LevelManager u otros sistemas.
-    /// </summary>
     public void SetBounds(float minXVal, float maxXVal, float minYVal, float maxYVal)
     {
         minX = minXVal;
@@ -110,16 +91,5 @@ public class CameraController : MonoBehaviour
         minY = minYVal;
         maxY = maxYVal;
         useBounds = true;
-    }
-
-    // ─── Gizmos en el editor ─────────────────────────────────────────────────
-    private void OnDrawGizmosSelected()
-    {
-        if (!useBounds) return;
-
-        Gizmos.color = Color.cyan;
-        Vector3 center = new Vector3((minX + maxX) / 2f, (minY + maxY) / 2f, 0f);
-        Vector3 size   = new Vector3(maxX - minX, maxY - minY, 0f);
-        Gizmos.DrawWireCube(center, size);
     }
 }

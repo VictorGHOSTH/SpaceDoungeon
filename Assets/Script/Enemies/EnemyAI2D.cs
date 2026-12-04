@@ -1,146 +1,263 @@
 using UnityEngine;
 
 /// <summary>
-/// Controlador de comportamiento para enemigos terrestres y voladores de los niveles.
-/// Soporta patrulla horizontal o persecución hacia el jugador.
+/// IA top-down 2D para los enemigos de SPACE DUNGEON:
+/// - SmallAlien: persecución y golpe cuerpo a cuerpo.
+/// - AlienCreature: desplazamiento rápido y embestida.
+/// - SecurityRobot: combate a distancia con cañón láser.
+/// - Drone: movimiento aéreo y disparos de proyectiles de energía.
+/// - AutoTurret: sistema de defensa fijo con cañón automático.
 /// </summary>
 [RequireComponent(typeof(HealthSystem), typeof(Rigidbody2D))]
 public class EnemyAI2D : MonoBehaviour
 {
-    public enum EnemyType { PatrolGround, FlyingChaser, Turret }
+    public enum EnemyType
+    {
+        SmallAlien = 0,
+        AlienCreature = 1,
+        SecurityRobot = 2,
+        Drone = 3,
+        AutoTurret = 4
+    }
 
     [Header("Tipo de Enemigo")]
-    [SerializeField] private EnemyType enemyType = EnemyType.PatrolGround;
+    [SerializeField] private EnemyType enemyType = EnemyType.SmallAlien;
+    [SerializeField] private bool startActive = false;
 
-    [Header("Movimiento")]
-    [SerializeField] private float moveSpeed = 3f;
-    [SerializeField] private float detectionRange = 7f;
-    [SerializeField] private float patrolDistance = 4f;
+    [Header("Movimiento y Detección")]
+    [SerializeField] private float moveSpeed = 3.2f;
+    [SerializeField] private float detectionRange = 14f;
+    [SerializeField] private float preferredShootDistance = 4.8f;
 
-    [Header("Ataque")]
+    [Header("Combate")]
     [SerializeField] private int contactDamage = 15;
-    [SerializeField] private float attackCooldown = 1f;
-    [SerializeField] private GameObject projectilePrefab;
-    [SerializeField] private Transform firePoint;
+    [SerializeField] private int projectileDamage = 15;
+    [SerializeField] private float attackCooldown = 1.25f;
+    [SerializeField] private float projectileSpeed = 9f;
+    [SerializeField] private Sprite projectileSprite;
 
     private Rigidbody2D rb;
     private HealthSystem health;
+    private SpriteRenderer spriteRenderer;
     private Transform playerTarget;
-    private Vector2 startPos;
-    private int patrolDirection = 1;
+
+    private bool isRoomActive;
     private float nextAttackTime;
+    private float nextLungeTime;
+    private float lungeUntil;
+    private Vector2 lungeDir;
+    private float strafeSign = 1f;
+    private float strafeTimer;
 
     private void Awake()
     {
         rb = GetComponent<Rigidbody2D>();
         health = GetComponent<HealthSystem>();
-        startPos = transform.position;
+        spriteRenderer = GetComponent<SpriteRenderer>();
 
-        if (enemyType == EnemyType.FlyingChaser || enemyType == EnemyType.Turret)
-        {
-            rb.gravityScale = 0f;
-        }
+        rb.gravityScale = 0f;
+        rb.freezeRotation = true;
+        isRoomActive = startActive;
     }
 
     private void Start()
     {
-        GameObject playerGO = GameObject.FindGameObjectWithTag("Player");
-        if (playerGO != null)
-        {
-            playerTarget = playerGO.transform;
-        }
+        FindPlayer();
     }
 
-    private void Update()
+    public void Configure(EnemyType type, float speed, int maxHp, int dmg, float cooldown, Sprite projSprite, bool activeNow = false)
     {
-        if (health.IsDead) return;
+        enemyType = type;
+        moveSpeed = speed;
+        contactDamage = dmg;
+        projectileDamage = dmg;
+        attackCooldown = cooldown;
+        projectileSprite = projSprite;
+        startActive = activeNow;
+        isRoomActive = activeNow;
 
-        if (playerTarget == null)
-        {
-            GameObject p = GameObject.FindGameObjectWithTag("Player");
-            if (p != null) playerTarget = p.transform;
-        }
+        if (health != null)
+            health.ConfigureHealth(maxHp, false);
 
-        float distanceToPlayer = playerTarget != null ? Vector2.Distance(transform.position, playerTarget.position) : 999f;
-
-        switch (enemyType)
-        {
-            case EnemyType.PatrolGround:
-                HandleGroundPatrol(distanceToPlayer);
-                break;
-            case EnemyType.FlyingChaser:
-                HandleFlyingChaser(distanceToPlayer);
-                break;
-            case EnemyType.Turret:
-                HandleTurret(distanceToPlayer);
-                break;
-        }
+        if (rb != null && enemyType == EnemyType.AutoTurret)
+            rb.bodyType = RigidbodyType2D.Kinematic;
     }
 
-    private void HandleGroundPatrol(float distanceToPlayer)
+    public void SetRoomActive(bool active)
     {
-        // Si el jugador está muy cerca, persigue en X; sino patrulla
-        if (distanceToPlayer <= detectionRange && playerTarget != null)
-        {
-            float dirX = Mathf.Sign(playerTarget.position.x - transform.position.x);
-            rb.linearVelocity = new Vector2(dirX * moveSpeed, rb.linearVelocity.y);
-        }
-        else
-        {
-            if (Mathf.Abs(transform.position.x - startPos.x) >= patrolDistance)
-            {
-                patrolDirection *= -1;
-            }
-            rb.linearVelocity = new Vector2(patrolDirection * moveSpeed, rb.linearVelocity.y);
-        }
-    }
-
-    private void HandleFlyingChaser(float distanceToPlayer)
-    {
-        if (distanceToPlayer <= detectionRange && playerTarget != null)
-        {
-            Vector2 dir = (playerTarget.position - transform.position).normalized;
-            rb.linearVelocity = dir * moveSpeed;
-        }
-        else
+        isRoomActive = active;
+        if (!active && rb != null && rb.bodyType == RigidbodyType2D.Dynamic)
         {
             rb.linearVelocity = Vector2.zero;
         }
     }
 
-    private void HandleTurret(float distanceToPlayer)
+    private void FindPlayer()
     {
-        rb.linearVelocity = Vector2.zero;
+        GameObject p = GameObject.FindGameObjectWithTag("Player");
+        if (p != null) playerTarget = p.transform;
+    }
 
-        if (distanceToPlayer <= detectionRange && Time.time >= nextAttackTime)
+    private void Update()
+    {
+        if (health != null && health.IsDead)
         {
-            ShootAtPlayer();
+            if (rb.bodyType == RigidbodyType2D.Dynamic)
+                rb.linearVelocity = Vector2.zero;
+            return;
+        }
+
+        if (!isRoomActive)
+        {
+            if (rb.bodyType == RigidbodyType2D.Dynamic)
+                rb.linearVelocity = Vector2.zero;
+            return;
+        }
+
+        if (playerTarget == null)
+        {
+            FindPlayer();
+            if (playerTarget == null) return;
+        }
+
+        Vector2 toPlayer = playerTarget.position - transform.position;
+        float dist = toPlayer.magnitude;
+        Vector2 dir = dist > 0.001f ? toPlayer / dist : Vector2.right;
+
+        if (spriteRenderer != null && Mathf.Abs(dir.x) > 0.05f)
+            spriteRenderer.flipX = dir.x < 0;
+
+        switch (enemyType)
+        {
+            case EnemyType.SmallAlien:
+                rb.linearVelocity = dist <= detectionRange ? dir * moveSpeed : Vector2.zero;
+                break;
+
+            case EnemyType.AlienCreature:
+                HandleCreatureLunge(dir, dist);
+                break;
+
+            case EnemyType.SecurityRobot:
+                HandleRangedUnit(dir, dist, new Color(1f, 0.3f, 0.25f, 1f));
+                break;
+
+            case EnemyType.Drone:
+                HandleDrone(dir, dist);
+                break;
+
+            case EnemyType.AutoTurret:
+                HandleTurret(dir, dist);
+                break;
+        }
+    }
+
+    private void HandleCreatureLunge(Vector2 dir, float dist)
+    {
+        if (Time.time < lungeUntil)
+        {
+            rb.linearVelocity = lungeDir * (moveSpeed * 2.4f);
+            return;
+        }
+
+        if (dist <= 4.5f && Time.time >= nextLungeTime)
+        {
+            lungeDir = dir;
+            lungeUntil = Time.time + 0.26f;
+            nextLungeTime = Time.time + 1.8f;
+            rb.linearVelocity = lungeDir * (moveSpeed * 2.4f);
+            return;
+        }
+
+        rb.linearVelocity = dist <= detectionRange ? dir * moveSpeed : Vector2.zero;
+    }
+
+    private void HandleRangedUnit(Vector2 dir, float dist, Color shotColor)
+    {
+        if (dist > detectionRange)
+        {
+            rb.linearVelocity = Vector2.zero;
+            return;
+        }
+
+        if (dist > preferredShootDistance)
+            rb.linearVelocity = dir * moveSpeed;
+        else if (dist < preferredShootDistance * 0.55f)
+            rb.linearVelocity = -dir * (moveSpeed * 0.7f);
+        else
+            rb.linearVelocity = Vector2.zero;
+
+        if (Time.time >= nextAttackTime)
+        {
+            ShootProjectile(dir, shotColor, 1f);
             nextAttackTime = Time.time + attackCooldown;
         }
     }
 
-    private void ShootAtPlayer()
+    private void HandleDrone(Vector2 dir, float dist)
     {
-        if (playerTarget == null || projectilePrefab == null) return;
-
-        Vector2 dir = (playerTarget.position - transform.position).normalized;
-        Vector3 spawn = firePoint != null ? firePoint.position : transform.position;
-
-        GameObject proj = Instantiate(projectilePrefab, spawn, Quaternion.identity);
-        if (proj.TryGetComponent<Projectile2D>(out var p))
+        if (dist > detectionRange)
         {
-            p.Initialize(dir, "Player", contactDamage, 8f);
+            rb.linearVelocity = Vector2.zero;
+            return;
         }
+
+        strafeTimer -= Time.deltaTime;
+        if (strafeTimer <= 0f)
+        {
+            strafeSign *= -1f;
+            strafeTimer = 1.6f;
+        }
+
+        Vector2 tangent = new Vector2(-dir.y, dir.x) * strafeSign;
+        Vector2 radial = dist > preferredShootDistance ? dir : (dist < 2.8f ? -dir : Vector2.zero);
+        rb.linearVelocity = (radial + tangent * 0.85f).normalized * moveSpeed;
+
+        if (Time.time >= nextAttackTime)
+        {
+            ShootProjectile(dir, new Color(1f, 0.75f, 0.2f, 1f), 0.9f);
+            nextAttackTime = Time.time + attackCooldown;
+        }
+    }
+
+    private void HandleTurret(Vector2 dir, float dist)
+    {
+        if (dist <= detectionRange && Time.time >= nextAttackTime)
+        {
+            ShootProjectile(dir, new Color(1f, 0.2f, 0.4f, 1f), 1.05f);
+            nextAttackTime = Time.time + attackCooldown;
+        }
+    }
+
+    private void ShootProjectile(Vector2 dir, Color color, float scale)
+    {
+        GameObject projGO = new GameObject("EnemyProjectile");
+        projGO.transform.position = transform.position + (Vector3)(dir * 0.55f);
+
+        var sr = projGO.AddComponent<SpriteRenderer>();
+        sr.sprite = projectileSprite;
+        sr.sortingOrder = 11;
+
+        var prb = projGO.AddComponent<Rigidbody2D>();
+        prb.gravityScale = 0f;
+
+        var col = projGO.AddComponent<CircleCollider2D>();
+        col.isTrigger = true;
+        col.radius = 0.18f;
+
+        var proj = projGO.AddComponent<Projectile2D>();
+        proj.Initialize(dir, "Player", projectileDamage, projectileSpeed, 14f, color, scale);
     }
 
     private void OnCollisionStay2D(Collision2D collision)
     {
+        if (!isRoomActive) return;
+
         if (collision.gameObject.CompareTag("Player") && Time.time >= nextAttackTime)
         {
             if (collision.gameObject.TryGetComponent<HealthSystem>(out var playerHealth))
             {
                 playerHealth.TakeDamage(contactDamage);
-                nextAttackTime = Time.time + attackCooldown;
+                nextAttackTime = Time.time + 0.75f;
             }
         }
     }

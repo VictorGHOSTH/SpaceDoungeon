@@ -1,13 +1,21 @@
-
 using UnityEngine;
+using UnityEngine.InputSystem;
 
+/// <summary>
+/// Controla el movimiento del astronauta en SPACE DUNGEON (vista superior 2D / 4 direcciones).
+/// Compatible con el nuevo Input System de Unity 6 (Keyboard / Gamepad / Mouse).
+/// </summary>
 [RequireComponent(typeof(Rigidbody2D))]
 public class PlayerMovement2D : MonoBehaviour
 {
     [Header("Movement Settings")]
-    [SerializeField] private float moveSpeed = 5f;
+    [SerializeField] private float moveSpeed = 6.5f;
 
-    [Header("Jump Settings")]
+    [Header("Top-Down Mode")]
+    [Tooltip("En vista desde arriba (Dungeon Crawler), desactiva gravedad y habilita movimiento en 4 direcciones.")]
+    [SerializeField] private bool topDownMode = true;
+
+    [Header("Side-Scroller Jump (solo si topDownMode = false)")]
     [SerializeField] private float jumpForce = 12f;
 
     [Header("References")]
@@ -17,17 +25,29 @@ public class PlayerMovement2D : MonoBehaviour
     [SerializeField] private SpriteRenderer spriteRenderer;
 
     private Rigidbody2D rb;
-
-    private float horizontalInput;
+    private Vector2 moveInput;
     private bool jumpRequested;
 
-    public float HorizontalInput => horizontalInput;
-
+    public float HorizontalInput => moveInput.x;
+    public Vector2 MoveInput => moveInput;
+    public Vector2 LastMoveDirection { get; private set; } = Vector2.right;
     public int FacingDirection { get; private set; } = 1;
+    public bool IsTopDown => topDownMode;
 
     private void Awake()
     {
         rb = GetComponent<Rigidbody2D>();
+
+        if (spriteRenderer == null)
+            spriteRenderer = GetComponent<SpriteRenderer>();
+        if (playerDash == null)
+            playerDash = GetComponent<PlayerDash>();
+
+        if (topDownMode)
+        {
+            rb.gravityScale = 0f;
+            rb.linearDamping = 0f;
+        }
     }
 
     private void Update()
@@ -41,39 +61,67 @@ public class PlayerMovement2D : MonoBehaviour
         if (playerDash != null && playerDash.IsDashing)
             return;
 
-        Move();
-        Jump();
+        if (topDownMode)
+        {
+            rb.linearVelocity = moveInput * moveSpeed;
+        }
+        else
+        {
+            rb.linearVelocity = new Vector2(moveInput.x * moveSpeed, rb.linearVelocity.y);
+            Jump();
+        }
     }
 
     private void ReadInput()
     {
-        horizontalInput = Input.GetAxisRaw("Horizontal");
+        Vector2 input = Vector2.zero;
 
-        if (Input.GetButtonDown("Jump"))
+        var kb = Keyboard.current;
+        if (kb != null)
         {
-            jumpRequested = true;
-        }
-    }
+            if (kb.aKey.isPressed || kb.leftArrowKey.isPressed) input.x -= 1f;
+            if (kb.dKey.isPressed || kb.rightArrowKey.isPressed) input.x += 1f;
 
-    private void Move()
-    {
-        rb.linearVelocity = new Vector2(
-            horizontalInput * moveSpeed,
-            rb.linearVelocity.y
-        );
+            if (topDownMode)
+            {
+                if (kb.sKey.isPressed || kb.downArrowKey.isPressed) input.y -= 1f;
+                if (kb.wKey.isPressed || kb.upArrowKey.isPressed) input.y += 1f;
+            }
+            else if (kb.spaceKey.wasPressedThisFrame)
+            {
+                jumpRequested = true;
+            }
+        }
+
+        var gp = Gamepad.current;
+        if (gp != null)
+        {
+            Vector2 stick = gp.leftStick.ReadValue();
+            if (stick.sqrMagnitude > 0.04f)
+            {
+                input = topDownMode ? stick : new Vector2(stick.x, 0f);
+            }
+            if (!topDownMode && gp.buttonSouth.wasPressedThisFrame)
+            {
+                jumpRequested = true;
+            }
+        }
+
+        moveInput = input.sqrMagnitude > 1f ? input.normalized : input;
+
+        if (moveInput.sqrMagnitude > 0.01f)
+        {
+            LastMoveDirection = moveInput.normalized;
+        }
     }
 
     private void Jump()
     {
-        if (!jumpRequested)
-            return;
+        if (!jumpRequested) return;
 
         if (groundCheck != null && groundCheck.IsGrounded)
         {
-            rb.linearVelocity = new Vector2(
-                rb.linearVelocity.x,
-                jumpForce
-            );
+            rb.linearVelocity = new Vector2(rb.linearVelocity.x, jumpForce);
         }
 
         jumpRequested = false;
@@ -81,16 +129,25 @@ public class PlayerMovement2D : MonoBehaviour
 
     private void UpdateDirection()
     {
-        if (horizontalInput > 0)
+        // Si hay cámara y ratón, orientar el sprite hacia el cursor para apuntar cómodamente
+        var mouse = Mouse.current;
+        if (topDownMode && mouse != null && Camera.main != null)
         {
-            FacingDirection = 1;
+            Vector3 mouseScreen = mouse.position.ReadValue();
+            mouseScreen.z = Mathf.Abs(Camera.main.transform.position.z - transform.position.z);
+            Vector3 mouseWorld = Camera.main.ScreenToWorldPoint(mouseScreen);
+            float dx = mouseWorld.x - transform.position.x;
+            if (Mathf.Abs(dx) > 0.05f)
+            {
+                FacingDirection = dx >= 0 ? 1 : -1;
+            }
         }
-        else if (horizontalInput < 0)
+        else if (Mathf.Abs(moveInput.x) > 0.01f)
         {
-            FacingDirection = -1;
+            FacingDirection = moveInput.x > 0 ? 1 : -1;
         }
 
-        if (spriteRenderer != null && horizontalInput != 0)
+        if (spriteRenderer != null)
         {
             spriteRenderer.flipX = FacingDirection < 0;
         }
